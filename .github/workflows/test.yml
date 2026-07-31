@@ -1,0 +1,76 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: installs and verifies
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: ./
+      - run: |
+          set -euo pipefail
+          command -v container-structure-test >/dev/null || { echo "::error::not on PATH"; exit 1; }
+          container-structure-test version
+          echo "✓ installed and verified"
+
+  pinned-digest:
+    name: consumer-pinned digest accepted
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: ./
+        with:
+          version: "1.22.1"
+          expected-sha256: 801826ed107222120eb6df8c143b7de752cfebbe3aebfeea576e7098486917c2
+      - run: container-structure-test version
+
+  wrong-digest-rejected:
+    name: wrong digest must FAIL (fails closed)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - id: setup
+        continue-on-error: true
+        uses: ./
+        with:
+          expected-sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      - run: |
+          set -euo pipefail
+          [ "${{ steps.setup.outcome }}" = "failure" ] \
+            || { echo "::error::a mismatched checksum did NOT fail the install"; exit 1; }
+          command -v container-structure-test >/dev/null \
+            && { echo "::error::installed despite a checksum mismatch"; exit 1; } || true
+          echo "✓ refused to install, and installed nothing"
+
+  missing-release-rejected:
+    name: unavailable version must FAIL (fails closed)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - id: setup
+        continue-on-error: true
+        uses: ./
+        with:
+          version: "0.0.0-does-not-exist"
+      - run: |
+          set -euo pipefail
+          [ "${{ steps.setup.outcome }}" = "failure" ] \
+            || { echo "::error::a nonexistent release did NOT fail the install"; exit 1; }
+          echo "✓ failed closed"
